@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Profesyonel Stok Takip</title>
+
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
+<script src="https://unpkg.com/html5-qrcode"></script>
+
+<style>
+.tab{display:none}
+.active{display:block}
+.low{background:#fee2e2}
+</style>
+</head>
+<body class="bg-gray-100 p-3">
+
+<h1 class="text-xl font-bold mb-3">📦 Stok Takip Pro</h1>
+
+<!-- LOGIN -->
+<div id="login">
+<input id="user" placeholder="Kullanıcı" class="border p-2 w-full mb-2">
+<input id="pass" placeholder="Şifre" type="password" class="border p-2 w-full mb-2">
+<button id="btnLogin" class="bg-blue-600 text-white p-2 w-full">Giriş</button>
+</div>
+
+<!-- APP -->
+<div id="app" class="hidden">
+
+<div class="flex gap-2 flex-wrap mb-3">
+<button onclick="tab('dash')" class="bg-blue-500 text-white px-2">Dashboard</button>
+<button onclick="tab('prod')" class="bg-green-500 text-white px-2">Ürünler</button>
+<button onclick="tab('stock')" class="bg-purple-500 text-white px-2">Stok</button>
+<button onclick="tab('report')" class="bg-orange-500 text-white px-2">Rapor</button>
+<button onclick="logout()" class="bg-red-500 text-white px-2">Çıkış</button>
+</div>
+
+<!-- DASHBOARD -->
+<div id="dash" class="tab active">
+<div class="grid grid-cols-2 gap-2">
+<div class="bg-white p-2">Toplam Ürün: <span id="d1"></span></div>
+<div class="bg-white p-2">Toplam Stok: <span id="d2"></span></div>
+<div class="bg-white p-2">Toplam Alış: <span id="d3"></span></div>
+<div class="bg-white p-2">Toplam Satış: <span id="d4"></span></div>
+</div>
+</div>
+
+<!-- ÜRÜNLER -->
+<div id="prod" class="tab">
+<input id="name" placeholder="İsim" class="border p-2 w-full mb-1">
+<input id="barcode" placeholder="Barkod" class="border p-2 w-full mb-1">
+<input id="buy" placeholder="Alış" class="border p-2 w-full mb-1">
+<input id="sell" placeholder="Satış" class="border p-2 w-full mb-1">
+
+<button onclick="add()" class="bg-green-600 text-white p-2 w-full mb-2">Ekle / Güncelle</button>
+<button onclick="scan()" class="bg-blue-500 text-white p-2 w-full mb-2">📷 Barkod</button>
+
+<div id="reader"></div>
+
+<input id="search" oninput="render()" placeholder="Ara" class="border p-2 w-full mb-2">
+
+<table class="w-full bg-white text-sm">
+<thead><tr><th>Ad</th><th>Stok</th><th>Sil</th></tr></thead>
+<tbody id="list"></tbody>
+</table>
+</div>
+
+<!-- STOK -->
+<div id="stock" class="tab">
+<input id="sb" placeholder="Barkod" class="border p-2 w-full mb-1">
+<input id="qty" placeholder="Miktar" class="border p-2 w-full mb-1">
+
+<button onclick="inc()" class="bg-green-500 text-white p-2 w-full mb-1">+</button>
+<button onclick="dec()" class="bg-red-500 text-white p-2 w-full mb-2">-</button>
+
+<h3>Geçmiş</h3>
+<div id="history"></div>
+</div>
+
+<!-- RAPOR -->
+<div id="report" class="tab">
+<button onclick="excel()" class="bg-blue-600 text-white p-2 w-full mb-2">Excel</button>
+<button onclick="backup()" class="bg-gray-700 text-white p-2 w-full mb-2">JSON Yedek</button>
+<input type="file" onchange="restore(event)" class="w-full">
+</div>
+
+</div>
+
+<script>
+window.onload = function(){
+
+let users = JSON.parse(localStorage.getItem("users")) || [
+{user:"admin",pass:"1234",role:"admin"}
+]
+
+let current=null
+let products = JSON.parse(localStorage.getItem("products"))||[]
+let history = JSON.parse(localStorage.getItem("history"))||[]
+let lowLimit = 10
+
+const loginDivEl = document.getElementById("login")
+const appEl = document.getElementById("app")
+const userEl = document.getElementById("user")
+const passEl = document.getElementById("pass")
+
+function save(){
+localStorage.setItem("products",JSON.stringify(products))
+localStorage.setItem("history",JSON.stringify(history))
+render()
+}
+
+function login(){
+let u=userEl.value
+let p=passEl.value
+let f=users.find(x=>x.user==u && x.pass==p)
+if(f){
+current=f
+loginDiv(false)
+}else alert("Hatalı")
+}
+
+function logout(){ location.reload() }
+
+function loginDiv(x){
+loginDivEl.style.display = x?"block":"none"
+appEl.classList.toggle("hidden",x)
+}
+
+function tab(id){
+document.querySelectorAll(".tab").forEach(t=>t.classList.remove("active"))
+document.getElementById(id).classList.add("active")
+}
+
+function add(){
+if(current.role!="admin") return alert("Yetki yok")
+
+let b=barcode.value
+let p=products.find(x=>x.barcode==b)
+
+if(p){
+p.name=name.value
+p.buy=+buy.value
+p.sell=+sell.value
+}else{
+products.push({name:name.value,barcode:b,buy:+buy.value,sell:+sell.value,stock:0})
+}
+
+save()
+}
+
+function del(i){
+products.splice(i,1)
+save()
+}
+
+function render(){
+let s=search.value?.toLowerCase()||""
+let html=""
+
+products.forEach((p,i)=>{
+if(!p.name.toLowerCase().includes(s)) return
+let cls=p.stock<lowLimit?"low":""
+html+=`<tr class="${cls}"><td>${p.name}</td><td>${p.stock}</td><td><button onclick="del(${i})">X</button></td></tr>`
+})
+
+list.innerHTML=html
+
+d1.innerText=products.length
+d2.innerText=products.reduce((a,b)=>a+b.stock,0)
+d3.innerText=products.reduce((a,b)=>a+(b.buy*b.stock),0)
+d4.innerText=products.reduce((a,b)=>a+(b.sell*b.stock),0)
+
+historyDiv()
+}
+
+function inc(){ move(1) }
+function dec(){ move(-1) }
+
+function move(type){
+let b=sb.value
+let q=+qty.value
+let p=products.find(x=>x.barcode==b)
+
+if(p){
+p.stock+=type*q
+
+history.push({
+name:p.name,
+type:type>0?"artış":"azalış",
+qty:q,
+date:new Date().toLocaleString(),
+user:current.user
+})
+
+save()
+}
+}
+
+function historyDiv(){
+history.innerHTML=history.slice(-10).reverse().map(h=>`${h.date} - ${h.name} ${h.type} (${h.qty})`).join("<br>")
+}
+
+function excel(){
+let ws=XLSX.utils.json_to_sheet(products)
+let wb=XLSX.utils.book_new()
+XLSX.utils.book_append_sheet(wb,ws,"Stok")
+XLSX.writeFile(wb,"stok.xlsx")
+}
+
+function backup(){
+let data=JSON.stringify({products,history})
+let blob=new Blob([data])
+let a=document.createElement("a")
+a.href=URL.createObjectURL(blob)
+a.download="yedek.json"
+a.click()
+}
+
+function restore(e){
+let file=e.target.files[0]
+let r=new FileReader()
+r.onload=()=>{
+let data=JSON.parse(r.result)
+products=data.products||[]
+history=data.history||[]
+save()
+}
+r.readAsText(file)
+}
+
+function scan(){
+const qr=new Html5Qrcode("reader")
+qr.start({facingMode:"environment"},{fps:10,qrbox:200},txt=>{
+barcode.value=txt
+qr.stop()
+})
+}
+
+document.getElementById("btnLogin").onclick = login
+loginDiv(true)
+render()
+
+} // window.onload
+</script>
+
+</body>
+</html>
